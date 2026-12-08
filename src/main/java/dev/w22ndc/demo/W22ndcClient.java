@@ -30,8 +30,8 @@ public final class W22ndcClient {
         static Room parse(JsonNode value) throws IOException {
             try {
                 var id = UUID.fromString(value.path("gameId").asText());
-                var token = value.path("token").asText();
-                if (!token.matches("[A-Za-z0-9._~+/=-]{1,512}")) throw new IllegalArgumentException();
+                var token = value.path("token").textValue();
+                if (token == null || !token.matches("[A-Za-z0-9._~+/=-]{1,512}")) throw new IllegalArgumentException();
                 return new Room(id, token, value.path("roomCode").asText(""), value.path("observationCode").asText(""),
                     value.path("mode").asText(), value.path("mission").asText(), value.path("team").asText(""),
                     value.path("role").asText());
@@ -71,6 +71,7 @@ public final class W22ndcClient {
     }
 
     public JsonNode version() throws IOException, InterruptedException { return get("version", null); }
+    public URI server() { return origin; }
     public JsonNode publicRooms() throws IOException, InterruptedException { return get("public/rooms", null); }
 
     public Room createCampaign(String mission) throws IOException, InterruptedException {
@@ -170,13 +171,18 @@ public final class W22ndcClient {
         call("DELETE", path, room, null);
     }
 
-    private JsonNode call(String method, String path, Room room, JsonNode payload) throws IOException, InterruptedException {
+    private HttpRequest.Builder request(String path, Room room) {
         var request = HttpRequest.newBuilder(origin.resolve("/api/v2/" + path))
             .timeout(Duration.ofSeconds(8)).header("Accept", "application/json")
             .header("User-Agent", "W22NDC-Java/" + VERSION);
         if (room != null) {
             request.header("X-Game-Id", room.gameId().toString()).header("Authorization", "Bearer " + room.token());
         }
+        return request;
+    }
+
+    private JsonNode call(String method, String path, Room room, JsonNode payload) throws IOException, InterruptedException {
+        var request = request(path, room);
         var body = HttpRequest.BodyPublishers.noBody();
         if (payload != null) {
             request.header("Content-Type", "application/json");
@@ -186,14 +192,18 @@ public final class W22ndcClient {
         if (response.statusCode() >= 200 && response.statusCode() < 300) {
             return response.body().isBlank() ? object() : JSON.readTree(response.body());
         }
+        throw apiError(response.statusCode(), response.body());
+    }
+
+    private static ApiError apiError(int status, String body) {
         String code = "";
         try {
-            var detail = JSON.readTree(response.body());
+            var detail = JSON.readTree(body);
             if (detail != null) {
                 var error = detail.path("error").asText();
                 if (error.matches("[A-Z_]{1,80}")) code = error;
             }
         } catch (IOException ignored) { }
-        throw new ApiError(response.statusCode(), code);
+        return new ApiError(status, code);
     }
 }

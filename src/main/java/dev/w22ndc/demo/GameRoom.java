@@ -1,0 +1,117 @@
+package dev.w22ndc.demo;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.w22ndc.demo.actions.*;
+import dev.w22ndc.demo.dto.*;
+import dev.w22ndc.demo.dto.Observation.*;
+import dev.w22ndc.demo.transport.WaveChannel;
+import java.io.IOException;
+import java.util.*;
+
+/** A room-scoped view of the public network. Discovery always reads fresh locator samples. */
+public final class GameRoom implements dev.w22ndc.demo.api.PlayerView {
+    private static final ObjectMapper JSON = new ObjectMapper()
+        .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+    private final W22ndcClient api;
+    private final W22ndcClient.Room membership;
+    private final Set<String> knownLocators = new LinkedHashSet<>();
+    private final UnitActions actions;
+    private final WorkshopActions workshop;
+
+    GameRoom(W22ndcClient api, W22ndcClient.Room membership) {
+        this.api = api;
+        this.membership = membership;
+        var orders = new dev.w22ndc.demo.transport.HttpOrders(api,membership);
+        var receipts = new OrderTracker(orders);
+        actions = new UnitActions(this,orders,receipts);
+        workshop = new WorkshopActions(orders,receipts);
+    }
+    public String observationCode() { return membership.observationCode(); }
+    public String roomCode() { return membership.roomCode(); }
+    public UUID id() { return membership.gameId(); }
+    public String role() { return membership.role(); }
+    public void startMatch() throws IOException, InterruptedException { api.startMatch(membership); }
+    public UnitActions units() { return actions; }
+    public WorkshopActions workshop() { return workshop; }
+    public void leave() throws IOException, InterruptedException { api.leaveRoom(membership); }
+    public Session session() throws IOException, InterruptedException {
+        return JSON.treeToValue(api.session(membership), Session.class);
+    }
+    /** Returns true after the final mission. The membership and room codes survive the transition. */
+    public boolean advance(String completedMission) throws IOException, InterruptedException {
+        var reply = api.advanceCampaign(membership, completedMission);
+        knownLocators.clear();
+        return reply.path("completed").asBoolean();
+    }
+    public Observation observe(String locator) throws IOException, InterruptedException {
+        return JSON.treeToValue(api.observe(membership, locator), Observation.class);
+    }
+    public List<Contact> report(String locator) throws IOException, InterruptedException {
+        var objects = api.report(membership, locator).required("objects");
+        return List.of(JSON.treeToValue(objects, Contact[].class));
+    }
+    public List<Observation> observations() throws IOException, InterruptedException {
+        api.locators(membership).required("locators").forEach(id -> knownLocators.add(id.asText()));
+        var pending = new ArrayDeque<>(knownLocators);
+        var visited = new HashSet<String>();
+        var views = new ArrayList<Observation>();
+        while (!pending.isEmpty()) {
+            String id = pending.remove();
+            if (!visited.add(id)) continue;
+            try {
+                var view = observe(id);
+                views.add(view);
+                for (var unit : view.units()) if (unit.locator() && !visited.contains(unit.id())) {
+                    knownLocators.add(unit.id());
+                    pending.add(unit.id());
+                }
+            } catch (W22ndcClient.ApiError e) {
+                if (e.status() != 404 && e.status() != 409) throw e;
+            }
+        }
+        views.sort(Comparator.comparingLong(Observation::tick));
+        return List.copyOf(views);
+    }
+    public List<Unit> availableUnits() throws IOException, InterruptedException {
+        var units = new LinkedHashMap<String, Unit>();
+        for (var view : observations()) for (var unit : view.units()) units.put(unit.id(), unit);
+        return List.copyOf(units.values());
+    }
+    public List<Pile> visiblePiles() throws IOException, InterruptedException {
+        var piles = new LinkedHashMap<Long, Pile>();
+        for (var view : observations()) {
+            for (var contact : view.objects()) if ("PILE".equals(contact.kind()) && contact.id().startsWith("pile:")) {
+                long id = Long.parseLong(contact.id().substring(5));
+                piles.putIfAbsent(id, new Pile(id, contact.position(), Objects.requireNonNullElse(contact.radiusMeters(), 0.0), false, false));
+            }
+            if (view.telemetry() != null && view.telemetry().nearbyPiles() != null)
+                view.telemetry().nearbyPiles().forEach(p -> piles.put(p.id(), p));
+            if (view.arena() != null && view.arena().piles() != null)
+                view.arena().piles().forEach(p -> piles.put(p.id(), p));
+        }
+        return List.copyOf(piles.values());
+    }
+    public Vehicle vehicle(String unitId) throws IOException, InterruptedException {
+        for (var view : observations().reversed()) {
+            var t = view.telemetry();
+            if (t != null) {
+                if (t.ground() != null && t.ground().containsKey(unitId)) return t.ground().get(unitId).identified(unitId);
+                if (t.aircraft() != null && t.aircraft().containsKey(unitId)) return t.aircraft().get(unitId).identified(unitId);
+            }
+            if (view.arena() != null) for (var unit : view.arena().units()) if (unitId.equals(unit.id())) return unit.vehicle();
+        }
+        throw new IOException("No current position for unit " + unitId);
+    }
+    public WaveChannel control(String unitId) throws IOException, InterruptedException {
+        return WaveChannel.open(api.server(), membership, unitId);
+    }
+    /** Writes the existing JS client's private access-file format. The caller owns the stream. */
+    public void writePlayerAccess(java.io.OutputStream target, String mission) throws IOException {
+        if ("OBSERVER".equals(role())) throw new IOException("Expected player membership");
+        var data = W22ndcClient.object().put("server",api.server().toString()).put("gameId",id().toString())
+            .put("token",membership.token()).put("roomCode",roomCode()).put("observationCode",observationCode())
+            .put("role",role()).put("mission",mission);
+        target.write(JSON.writeValueAsBytes(data));
+    }
+}
