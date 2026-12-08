@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>dev.w22ndc</groupId>
   <artifactId>w22ndc-java-demo-client</artifactId>
-  <version>0.0.28-00</version>
+  <version>0.0.28-01</version>
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -47,7 +47,7 @@
                   <resource>META-INF/NOTICE</resource>
                 </transformer>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                  <mainClass>dev.w22ndc.demo.DemoClient</mainClass>
+                  <mainClass>dev.w22ndc.demo.ScoutExample</mainClass>
                   <manifestEntries>
                     <Implementation-Version>${project.version}</Implementation-Version>
                     <Multi-Release>true</Multi-Release>

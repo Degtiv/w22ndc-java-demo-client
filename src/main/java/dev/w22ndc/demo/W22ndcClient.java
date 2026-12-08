@@ -1,0 +1,199 @@
+package dev.w22ndc.demo;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+
+/** Client for the public W22NDC HTTP API v2. Calls are synchronous. */
+public final class W22ndcClient {
+    public static final String DEFAULT_SERVER = "https://w22ndc.sknt.ru";
+    public static final String VERSION = Objects.requireNonNullElse(
+        W22ndcClient.class.getPackage().getImplementationVersion(), "dev");
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
+    private final URI origin;
+
+    public record Room(UUID gameId, String token, String roomCode, String observationCode,
+                       String mode, String mission, String team, String role) {
+        static Room parse(JsonNode value) throws IOException {
+            try {
+                var id = UUID.fromString(value.path("gameId").asText());
+                var token = value.path("token").asText();
+                if (!token.matches("[A-Za-z0-9._~+/=-]{1,512}")) throw new IllegalArgumentException();
+                return new Room(id, token, value.path("roomCode").asText(""), value.path("observationCode").asText(""),
+                    value.path("mode").asText(), value.path("mission").asText(), value.path("team").asText(""),
+                    value.path("role").asText());
+            } catch (IllegalArgumentException ex) {
+                throw new IOException("Сервер не вернул данные для подключения.");
+            }
+        }
+
+        @Override public String toString() { return "Room[gameId=" + gameId + ", mission=" + mission + ", role=" + role + "]"; }
+    }
+
+    public static final class ApiError extends IOException {
+        private final int status;
+        private final String code;
+
+        ApiError(int status, String code) {
+            super("HTTP " + status + (code.isEmpty() ? "" : " · " + code));
+            this.status = status;
+            this.code = code;
+        }
+
+        public int status() { return status; }
+        public String code() { return code; }
+    }
+
+    public W22ndcClient() { this(DEFAULT_SERVER); }
+
+    public W22ndcClient(String address) {
+        var uri = URI.create(address.strip());
+        var scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!List.of("http", "https").contains(scheme) || uri.getHost() == null || uri.getUserInfo() != null
+                || uri.getFragment() != null || uri.getQuery() != null || uri.getPort() == 0 || uri.getPort() > 65535
+                || !List.of("", "/").contains(uri.getPath())) {
+            throw new IllegalArgumentException("Expected the HTTP(S) origin of the game server.");
+        }
+        origin = URI.create(scheme + "://" + uri.getRawAuthority());
+    }
+
+    public JsonNode version() throws IOException, InterruptedException { return get("version", null); }
+    public JsonNode publicRooms() throws IOException, InterruptedException { return get("public/rooms", null); }
+
+    public Room createCampaign(String mission) throws IOException, InterruptedException {
+        var body = object().put("mode", "campaign");
+        body.putObject("campaign").put("mission", mission);
+        return Room.parse(post("games", null, body));
+    }
+
+    public Room createMatch(String mode, boolean publicRoom, boolean debug) throws IOException, InterruptedException {
+        return Room.parse(post("games", null, object().put("mode", mode).put("publicRoom", publicRoom).put("debug", debug)));
+    }
+
+    /** Reuse requestId when retrying the same join after a connection error. */
+    public Room joinRoom(String code, UUID requestId) throws IOException, InterruptedException {
+        return Room.parse(post("rooms/join", null, object().put("roomCode", code.strip()).put("requestId", requestId.toString())));
+    }
+
+    public Room joinMatch(UUID gameId, UUID requestId) throws IOException, InterruptedException {
+        return Room.parse(post("games/" + gameId + "/join", null, object().put("requestId", requestId.toString())));
+    }
+
+    public JsonNode session(Room room) throws IOException, InterruptedException { return get("session", room); }
+    public JsonNode slots(Room room) throws IOException, InterruptedException { return get("rooms/slots", room); }
+    public void startMatch(Room room) throws IOException, InterruptedException { post("rooms/start", room, null); }
+
+    public Room changeTeam(Room room, String team) throws IOException, InterruptedException {
+        return Room.parse(post("rooms/team", room, object().put("team", team)));
+    }
+
+    public Room handoff(Room room) throws IOException, InterruptedException {
+        return Room.parse(post("rooms/handoff", room, null));
+    }
+
+    public void leaveRoom(Room room) throws IOException, InterruptedException { delete("rooms/membership", room); }
+
+    public JsonNode advanceCampaign(Room room, String fromMission) throws IOException, InterruptedException {
+        return post("campaign/advance", room, object().put("fromMission", fromMission));
+    }
+
+    public JsonNode locators(Room room) throws IOException, InterruptedException { return get("locators", room); }
+
+    public JsonNode observe(Room room, String locatorId) throws IOException, InterruptedException {
+        return get("locators/" + segment(locatorId), room);
+    }
+
+    public JsonNode report(Room room, String locatorId) throws IOException, InterruptedException {
+        return post("locators/" + segment(locatorId) + "/report", room, null);
+    }
+
+    public long move(Room room, String unitId, double x, double y, Double z) throws IOException, InterruptedException {
+        var order = object().put("type", "GO");
+        var target = order.putObject("target").put("x", x).put("y", y);
+        if (z != null) target.put("z", z);
+        return sendOrder(room, unitId, order);
+    }
+
+    public long sendOrder(Room room, String unitId, ObjectNode order) throws IOException, InterruptedException {
+        return receipt(post(ordersPath(unitId), room, order));
+    }
+
+    public JsonNode orderResult(Room room, long orderId) throws IOException, InterruptedException {
+        return get("orders/" + orderId, room);
+    }
+
+    public void cancelOrders(Room room, String unitId) throws IOException, InterruptedException {
+        delete(ordersPath(unitId), room);
+    }
+
+    public long workshopAction(Room room, ObjectNode action) throws IOException, InterruptedException {
+        return receipt(post("workshop/actions", room, action));
+    }
+
+    public static ObjectNode object() { return JSON.createObjectNode(); }
+
+    private static long receipt(JsonNode response) throws IOException {
+        long id = response.path("orderId").asLong();
+        if (id <= 0) throw new IOException("Сервер не вернул номер приказа.");
+        return id;
+    }
+
+    private static String ordersPath(String unitId) { return "units/" + segment(unitId) + "/orders"; }
+
+    private static String segment(String value) {
+        if (value.isBlank() || ".".equals(value) || "..".equals(value)) throw new IllegalArgumentException("Invalid unit id");
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private JsonNode get(String path, Room room) throws IOException, InterruptedException {
+        return call("GET", path, room, null);
+    }
+
+    private JsonNode post(String path, Room room, JsonNode body) throws IOException, InterruptedException {
+        return call("POST", path, room, body);
+    }
+
+    private void delete(String path, Room room) throws IOException, InterruptedException {
+        call("DELETE", path, room, null);
+    }
+
+    private JsonNode call(String method, String path, Room room, JsonNode payload) throws IOException, InterruptedException {
+        var request = HttpRequest.newBuilder(origin.resolve("/api/v2/" + path))
+            .timeout(Duration.ofSeconds(8)).header("Accept", "application/json")
+            .header("User-Agent", "W22NDC-Java/" + VERSION);
+        if (room != null) {
+            request.header("X-Game-Id", room.gameId().toString()).header("Authorization", "Bearer " + room.token());
+        }
+        var body = HttpRequest.BodyPublishers.noBody();
+        if (payload != null) {
+            request.header("Content-Type", "application/json");
+            body = HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload));
+        }
+        var response = HTTP.send(request.method(method, body).build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() >= 200 && response.statusCode() < 300) {
+            return response.body().isBlank() ? object() : JSON.readTree(response.body());
+        }
+        String code = "";
+        try {
+            var detail = JSON.readTree(response.body());
+            if (detail != null) {
+                var error = detail.path("error").asText();
+                if (error.matches("[A-Z_]{1,80}")) code = error;
+            }
+        } catch (IOException ignored) { }
+        throw new ApiError(response.statusCode(), code);
+    }
+}
