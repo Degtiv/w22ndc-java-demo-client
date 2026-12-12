@@ -7,7 +7,7 @@ Java 21 SDK и консольный игрок для W22NDC. Библиотек
 Скачайте исполняемый JAR из [последнего выпуска](https://github.com/Degtiv/w22ndc-java-demo-client/releases/latest). Для сборки из исходников выполните `mvn clean verify`. Зависимости уже входят в JAR.
 
 ```sh
-java -jar w22ndc-java-demo-client-0.0.31-02.jar campaign
+java -jar w22ndc-java-demo-client-0.0.32-00.jar campaign
 ```
 
 Команда создаёт комнату на `https://w22ndc.sknt.ru` и начинает «Разведку». Java печатает код наблюдателя. В [JavaScript-демоклиенте](https://github.com/Degtiv/w22ndc-demo-client) укажите тот же сервер и выберите «Войти по коду». Вы увидите игру из того же слота. После каждого `SUCCEEDED` Java запрашивает у сервера следующую миссию. Комната и код сохраняются.
@@ -78,3 +78,7 @@ room.units().take(collector.id(), pile.id()).require("DONE");
 ## Именованные комнаты
 
 Перегрузки createCampaign и createMatch с roomName и playerName открывают комнату ожидания. Каждый управляющий вызывает ready(true), затем владелец вызывает startMatch(). В PvP position(n) выбирает стартовую точку, position(0) возвращает случайный выбор. После изменения позиции подтвердите готовность ещё раз.
+
+### Поле и очередь
+
+Метод `W22ndcClient.field(room)` получает исходную карту. Для чтения очереди вызовите `queue(room, unitId)`, для изменения — `removeOrder`, `swapOrders` или `clearQueue`. Для цеха используйте идентификатор `workshop`.

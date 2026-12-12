@@ -164,6 +164,30 @@ public final class W22ndcClient {
         return get("orders/" + orderId, room);
     }
 
+    /** Static terrain. Use current locator views for live contacts. */
+    public JsonNode field(Room room) throws IOException, InterruptedException { return get("field", room); }
+
+    /** Pass a friendly unit ID or "workshop" for the assembly queue. */
+    public JsonNode queue(Room room, String unitId) throws IOException, InterruptedException {
+        return get("units/" + segment(unitId) + "/queue", room);
+    }
+
+    private void editQueue(Room room, String unitId, ObjectNode edit) throws IOException, InterruptedException {
+        post("units/" + segment(unitId) + "/queue", room, edit);
+    }
+
+    public void removeOrder(Room room, String unitId, long orderId) throws IOException, InterruptedException {
+        editQueue(room, unitId, object().put("action", "REMOVE").put("orderId", orderId));
+    }
+
+    public void swapOrders(Room room, String unitId, long orderId, long otherId) throws IOException, InterruptedException {
+        editQueue(room, unitId, object().put("action", "SWAP").put("orderId", orderId).put("otherId", otherId));
+    }
+
+    public void clearQueue(Room room, String unitId) throws IOException, InterruptedException {
+        editQueue(room, unitId, object().put("action", "CLEAR"));
+    }
+
     public void cancelOrders(Room room, String unitId) throws IOException, InterruptedException {
         delete(ordersPath(unitId), room);
     }
