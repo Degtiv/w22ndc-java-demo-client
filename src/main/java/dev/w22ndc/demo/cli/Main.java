@@ -45,6 +45,7 @@ public final class Main {
         }
     }
     private static void observer(GameRoom room) {
+        if (!room.controlCode().isBlank()) System.out.println("Same-side control code: " + room.controlCode());
         System.out.println("Observer code (JavaScript demo): " + room.observationCode());
     }
     private static void usage() {

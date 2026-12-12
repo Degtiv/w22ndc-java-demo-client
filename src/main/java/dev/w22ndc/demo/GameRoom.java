@@ -28,9 +28,13 @@ public final class GameRoom implements dev.w22ndc.demo.api.PlayerView {
         workshop = new WorkshopActions(orders,receipts);
     }
     public String observationCode() { return membership.observationCode(); }
+    public String controlCode() { return membership.controlCode(); }
     public String roomCode() { return membership.roomCode(); }
     public UUID id() { return membership.gameId(); }
     public String role() { return membership.role(); }
+    public void ready(boolean value) throws IOException, InterruptedException { api.ready(membership,value); }
+    public void position(int number) throws IOException, InterruptedException { api.position(membership,number); }
+    public void rename(String name) throws IOException, InterruptedException { api.rename(membership,name); }
     public void startMatch() throws IOException, InterruptedException { api.startMatch(membership); }
     public UnitActions units() { return actions; }
     public WorkshopActions workshop() { return workshop; }
@@ -111,7 +115,7 @@ public final class GameRoom implements dev.w22ndc.demo.api.PlayerView {
         if ("OBSERVER".equals(role())) throw new IOException("Expected player membership");
         var data = W22ndcClient.object().put("server",api.server().toString()).put("gameId",id().toString())
             .put("token",membership.token()).put("roomCode",roomCode()).put("observationCode",observationCode())
-            .put("role",role()).put("mission",mission);
+            .put("controlCode",controlCode()).put("role",role()).put("mission",mission);
         target.write(JSON.writeValueAsBytes(data));
     }
 }

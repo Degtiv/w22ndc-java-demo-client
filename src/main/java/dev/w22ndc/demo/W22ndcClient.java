@@ -26,7 +26,10 @@ public final class W22ndcClient {
     private final URI origin;
 
     public record Room(UUID gameId, String token, String roomCode, String observationCode,
-                       String mode, String mission, String team, String role) {
+                       String mode, String mission, String team, String role, String controlCode) {
+        public Room(UUID gameId, String token, String roomCode, String observationCode, String mode, String mission, String team, String role) {
+            this(gameId,token,roomCode,observationCode,mode,mission,team,role,"");
+        }
         static Room parse(JsonNode value) throws IOException {
             try {
                 var id = UUID.fromString(value.path("gameId").asText());
@@ -34,7 +37,7 @@ public final class W22ndcClient {
                 if (token == null || !token.matches("[A-Za-z0-9._~+/=-]{1,512}")) throw new IllegalArgumentException();
                 return new Room(id, token, value.path("roomCode").asText(""), value.path("observationCode").asText(""),
                     value.path("mode").asText(), value.path("mission").asText(), value.path("team").asText(""),
-                    value.path("role").asText());
+                    value.path("role").asText(), value.path("controlCode").asText(""));
             } catch (IllegalArgumentException ex) {
                 throw new IOException("Сервер не вернул данные для подключения.");
             }
@@ -73,6 +76,31 @@ public final class W22ndcClient {
     public JsonNode version() throws IOException, InterruptedException { return get("version", null); }
     public URI server() { return origin; }
     public JsonNode publicRooms() throws IOException, InterruptedException { return get("public/rooms", null); }
+
+    public JsonNode roomMaps() throws IOException, InterruptedException { return get("public/maps", null); }
+
+    public Room createCampaign(String mission, String roomName, String playerName) throws IOException, InterruptedException {
+        var body=object().put("mode","campaign").put("roomName",roomName).put("playerName",playerName);
+        body.putObject("campaign").put("mission",mission);
+        return Room.parse(post("games",null,body));
+    }
+
+    public Room createMatch(String mode, boolean listed, boolean debug, String roomName, String playerName) throws IOException, InterruptedException {
+        var body=object().put("mode",mode).put("publicRoom",listed).put("debug",debug);
+        return Room.parse(post("games",null,body.put("roomName",roomName).put("playerName",playerName)));
+    }
+
+    public void ready(Room room,boolean value) throws IOException,InterruptedException {
+        post("rooms/setup",room,object().put("ready",value));
+    }
+
+    public void position(Room room,int number) throws IOException,InterruptedException {
+        post("rooms/setup",room,object().put("position",number));
+    }
+
+    public void rename(Room room,String name) throws IOException,InterruptedException {
+        post("rooms/setup",room,object().put("roomName",name));
+    }
 
     public Room createCampaign(String mission) throws IOException, InterruptedException {
         var body = object().put("mode", "campaign");
@@ -188,7 +216,16 @@ public final class W22ndcClient {
             request.header("Content-Type", "application/json");
             body = HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload));
         }
-        var response = HTTP.send(request.method(method, body).build(), HttpResponse.BodyHandlers.ofString());
+        var intent = request.method(method, body).build();
+        var response = HTTP.send(intent, HttpResponse.BodyHandlers.ofString());
+        for (int retry = 0; retry < 2 && response.statusCode() == 429 && path.startsWith("units/") && path.endsWith("/orders"); retry++) {
+            var detail = JSON.readTree(response.body());
+            if (detail == null || !"ORDER_RATE_LIMIT".equals(detail.path("error").asText())) break;
+            int wait = detail.path("retryAfterMs").asInt(-1);
+            if (wait < 1 || wait > 1000) break;
+            Thread.sleep(wait);
+            response = HTTP.send(intent, HttpResponse.BodyHandlers.ofString());
+        }
         if (response.statusCode() >= 200 && response.statusCode() < 300) {
             return response.body().isBlank() ? object() : JSON.readTree(response.body());
         }

@@ -18,6 +18,7 @@ class GameClientTest {
     private final List<String> calls = new ArrayList<>();
     private JsonNode order, join;
     private int polls;
+    private boolean throttleFirstOrder;
     private String phase = "RUNNING";
     private String mission = "recon";
 
@@ -64,7 +65,10 @@ class GameClientTest {
                 }
                 case "units/carrier/orders" -> {
                     order=json.readTree(exchange.getRequestBody());
-                    response="{\"orderId\":77}"; status=202;
+                    if (throttleFirstOrder) {
+                        throttleFirstOrder = false;
+                        response="{\"error\":\"ORDER_RATE_LIMIT\",\"retryAfterMs\":1}"; status=429;
+                    } else { response="{\"orderId\":77}"; status=202; }
                 }
                 case "orders/77" -> {
                     if (polls++==0) { response="{}"; status=404; }
@@ -96,6 +100,12 @@ class GameClientTest {
         assertEquals(2,polls);
         assertThrows(IOException.class,() -> room.units().moveToPile("carrier",999));
         assertEquals(1,Collections.frequency(calls,"units/carrier/orders"));
+    }
+    @Test void resubmitsAnExplicitlyRateLimitedOrder() throws Exception {
+        throttleFirstOrder = true;
+        client.createCampaign().units().moveToPile("carrier",23);
+        assertEquals(2, Collections.frequency(calls,"units/carrier/orders"));
+        assertEquals(2,polls);
     }
     @Test void failureDoesNotAdvanceAndFinishedMissionIsNotReplayed() throws Exception {
         var room = client.createCampaign();
