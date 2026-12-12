@@ -7,7 +7,7 @@ Java 21 SDK и консольный игрок для W22NDC. Библиотек
 Скачайте исполняемый JAR из [последнего выпуска](https://github.com/Degtiv/w22ndc-java-demo-client/releases/latest). Для сборки из исходников выполните `mvn clean verify`. Зависимости уже входят в JAR.
 
 ```sh
-java -jar w22ndc-java-demo-client-0.0.31-01.jar campaign
+java -jar w22ndc-java-demo-client-0.0.31-02.jar campaign
 ```
 
 Команда создаёт комнату на `https://w22ndc.sknt.ru` и начинает «Разведку». Java печатает код наблюдателя. В [JavaScript-демоклиенте](https://github.com/Degtiv/w22ndc-demo-client) укажите тот же сервер и выберите «Войти по коду». Вы увидите игру из того же слота. После каждого `SUCCEEDED` Java запрашивает у сервера следующую миссию. Комната и код сохраняются.
